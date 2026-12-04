@@ -31,18 +31,34 @@ The build stages are described in [Architecture and Internals](Architecture-and-
 The image installs WireGuard from Alpine packages rather than building anything from source:
 
 - `wireguard-tools-wg` — the bare `wg` binary. The image creates interfaces with `ip` + `wg setconf` and reloads peers with `wg syncconf`; it never uses `wg-quick` (nor its bash dependency), see [Architecture and Internals](Architecture-and-Internals#why-no-wg-quick).
-- `wireguard-go` — the userspace fallback for hosts without the kernel module. It is pinned to its upstream version with a floating Alpine revision (`~`). That was needed while riscv64 was published, because its package builder lagged the other architectures by a revision for days at a time; riscv64 is no longer published, so an exact pin would work again.
+- `wireguard-go` — the userspace fallback for hosts without the kernel module.
 - `libqrencode-tools` renders peer configs as QR codes; `nftables` and `iproute2-minimal` do the firewall and policy routing; `curl` and `bind-tools` serve the health-check probes and DNS re-resolution.
 
 ## Version pinning
 
-Every APK package in the Dockerfile is pinned to an exact version (except the floating revision of `wireguard-go` above), so builds are reproducible and upgrades are explicit, reviewable diffs. `scripts/update-apk-versions.sh` refreshes the pins from the Alpine package repositories (main first, then community):
+Every APK package in the Dockerfile is pinned to an exact version, so builds are reproducible and upgrades are explicit, reviewable diffs. `scripts/update-apk-versions.sh` refreshes the pins. It reads Alpine's package index (`APKINDEX.tar.gz`, main and community) for the Dockerfile's Alpine branch, for every architecture the branch has on the mirror at that moment. It keeps no list of architectures and does not look at which platforms the workflows build.
+
+A package with the same version on every architecture has one plain pin. When Alpine's builders disagree (one architecture is behind the others), the script writes the pins for all of them on the package's line, and the build picks its own by Alpine's architecture name:
+
+```dockerfile
+    nftables="$(case "$(apk --print-arch)" in riscv64) echo 1.1.6-r1 ;; *) echo 1.1.7-r1 ;; esac)" \
+```
+
+The line goes back to a plain pin on the first run after the architectures agree again. Such a line can appear for an architecture that is not published; the published images are the same with or without it.
+
+To run it by hand (it needs `curl`, `tar` and `awk`):
 
 ```bash
 ./scripts/update-apk-versions.sh Dockerfile
 ```
 
-Alpine and s6-overlay are pinned via the `ARG` lines above and bumped by CI (below).
+The script has its own tests, `scripts/test-update-apk-versions.sh`: they build a small mirror in a temporary directory and run the updater against it. CI runs them when anything under `scripts/` changes.
+
+The Dockerfile maps every platform that s6-overlay publishes a build for (386, amd64, arm/v6, arm/v7, arm64, ppc64le, riscv64, s390x) and stops with an error on any other.
+
+Alpine and s6-overlay are pinned via the `ARG` lines above and bumped by CI (below). The Alpine bump waits for the platforms: Docker Hub gets a new `alpine` tag one architecture at a time, so the job reads `PLATFORMS` from `ci-build-deploy.yml` and moves to the highest newer tag that has an image for every one of them. Until then the Dockerfile stays on the current version, and the package pins keep following that version's repository.
+
+Packages that come with the base image (`busybox`, OpenSSL's `libcrypto3`/`libssl3`, `zlib`) stay at the base image's versions until Alpine publishes a new one, so a security fix released in between does not reach the image on its own. Such a fix is pinned in the block between `# BEGIN base-fixes` and `# END base-fixes` in the Dockerfile. The update script keeps those pins current like any other. The Alpine bump PR deletes the whole block, because the new base image already contains the fixes; the block is added again by hand the next time a scan flags a base package.
 
 ## CI workflows
 
@@ -53,6 +69,7 @@ Alpine and s6-overlay are pinned via the `ARG` lines above and bumped by CI (bel
 | `security-comprehensive` | push / PR to `main`, weekly | Super-Linter plus Trivy filesystem and config scans, results uploaded to the Security tab |
 | `maintenance-updates` | daily schedule, manual | Bot PRs, one per change: APK pin refresh, s6-overlay bump, Alpine base bump |
 | `maintenance-cleanup` | weekly schedule, manual | Prunes old GHCR and Docker Hub tags with [container-registry-pruner](https://github.com/azinchen/container-registry-pruner); dry-run by default when run manually |
+| `ci-scripts` | push / PR that changes `scripts/` | Tests of the package updater |
 | `wiki-publish` | tag push, manual | Mirrors the repository's `wiki/` folder into the GitHub wiki, so the published wiki always matches the latest release |
 
 Dependabot keeps the GitHub Actions versions current with weekly PRs. Platform matrix for `main` and releases: `linux/386, linux/amd64, linux/arm/v6, linux/arm/v7, linux/arm64`. `linux/riscv64` (published up to 0.9.1) was dropped: Alpine builds its riscv64 packages and the official `alpine` Docker image on slower hardware, so they land hours to days after the other architectures and repeatedly blocked the multi-arch build. The Dockerfile still supports it for local builds (`docker buildx build --platform linux/riscv64 .`).

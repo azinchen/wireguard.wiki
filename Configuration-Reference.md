@@ -22,7 +22,7 @@ Everything you configure at the container level. Defaults are the in-image defau
 | `WAN_IF` | _(auto)_ | Egress interface, auto-detected from the IPv4 default route (handles macvlan uplinks). |
 | `MTU` | `1420` | MTU of `wg0` and of exit-node interfaces (an upstream conf's own `MTU` wins for that tunnel). Lower to `1340` when peer traffic is carried by a WireGuard upstream and UDP matters. |
 | `MSS` | _(unset)_ | Hard TCP MSS cap (`536`–`65535`) on forwarded SYNs. Unset clamps to each interface's MTU (tunnels: MTU − 40/60). |
-| `TTL_SET` | _(unset)_ | Rewrite the IPv4 TTL / IPv6 hop-limit of forwarded traffic on egress to this value (`1`–`255`), hiding every hop behind this node from client traceroutes. Fatal on an invalid value. `TTL_INC` is reserved and refused. |
+| `TTL_SET` | _(unset)_ | Rewrite the IPv4 TTL / IPv6 hop-limit of forwarded traffic on egress to this value (`1`–`255`), hiding every hop behind this node from client traceroutes. Fatal on an invalid value. `TTL_INC` is reserved and refused. Packets the container sends itself keep their own TTL. |
 | `PEER_TO_PEER` | `true` | `false` drops forwarding between peers on `wg0`. |
 
 ## Peers
@@ -30,7 +30,7 @@ Everything you configure at the container level. Defaults are the in-image defau
 | Variable | Default | Description |
 |---|---|---|
 | `PEERS` | _(unset)_ | Inline peer list: `alice,bob` (keys generated) or `alice=<pubkey>` (device-made key). |
-| `PEERS_FILE` | `/etc/wireguard/peers.conf` | Peer definitions, one `name [option=value …]` per line, `#` comments; used when the file exists, wins over `PEERS` on a name. Options: `key psk ip ip6 allowed gw bypass dns routes keepalive enabled exit endpoint port` — see [[Peers]]. |
+| `PEERS_FILE` | `/etc/wireguard/peers.conf` | Peer definitions, one `name [option=value …]` per line, `#` comments; used when the file exists, wins over `PEERS` on a name. Options: `key psk ip ip6 allowed gw dns routes keepalive enabled exit endpoint port` — see [[Peers]]. |
 | `PEERS_WATCH` | `0` | `1` = run `wg-reload` whenever the peers file changes. |
 | `PEER_DNS` | `1.1.1.1,1.0.0.1` | `DNS =` in generated device configs; per-peer `dns=`. |
 | `PEER_ROUTES` | `0.0.0.0/0,::/0` | Device-side `AllowedIPs` in generated configs; per-peer `routes=`. |
@@ -41,7 +41,7 @@ Everything you configure at the container level. Defaults are the in-image defau
 | Variable | Default | Description |
 |---|---|---|
 | `IPV6_FORWARD` | `1` | Enable the IPv6 forwarding sysctl. |
-| `IPV6_NAT` | `0` | NAT66 for `IPV6_SUBNET` out `WAN_IF`. |
+| `IPV6_NAT` | `0` | NAT66 for `IPV6_SUBNET` leaving directly out `WAN_IF`. IPv6 sent to a next-hop gateway is always masqueraded, like IPv4. |
 | `IPV6_SUBNET` | `fda9:4efe:7e3b:03ea::/64` | ULA peer subnet, written as `<prefix>::/N` (N ≤ 64); the server is `::1`, peers get `::<IPv4 host number>`. Peers receive an IPv6 address only when IPv6 is routed (`IPV6_NAT=1` or a gateway with IPv6). |
 
 ## Gateway mode
@@ -51,9 +51,9 @@ Everything you configure at the container level. Defaults are the in-image defau
 | `VPN_GATEWAY` | _(unset)_ | Default IPv4 exit for **unmapped** peers: an IP or DNS name (next-hop on a Docker network, kill switch added), `direct`/unset (ISP), `block`, or `wg:<name>` (an exit node / upstream). |
 | `VPN_GATEWAY6` | _(unset)_ | Default IPv6 exit for unmapped peers: IP / DNS name, `direct`, `block`, `wg:<name>`. Unset = `block` as soon as any gateway is configured (no leak), otherwise plain IPv6. |
 | `VPN_GATEWAYS` | _(unset)_ | Named gateways `name=addr,…`; `addr` is an IP, a DNS name, `block`, `wg` (= `wg:<name>`) or `wg:<other>`. Names: letters, digits, `_`, `-`. Exit nodes and upstreams are gateways of their own name automatically. |
-| `VPN_GATEWAYS6` | _(unset)_ | Optional IPv6 per gateway name. A gateway without IPv6 blocks its peers' IPv6. |
+| `VPN_GATEWAYS6` | _(unset)_ | Optional IPv6 per gateway name. A gateway without IPv6 blocks its peers' IPv6. Peers are masqueraded onto this container's IPv6 address toward the gateway; `IPV6_NAT` is not needed. |
 | `VPN_GATEWAYS_FILE` | _(unset)_ | `name ipv4 [ipv6]` lines, `#` comments; merged per field with the variables, file wins. |
-| `VPN_GATEWAYS_RESOLVE_INTERVAL` | `0` | Seconds between re-resolving DNS-named gateways **and** dial-out tunnel endpoints (`0` = off), as in ocserv-server. A moved address is re-routed / re-set in place; a name that fails to resolve keeps its last address. `vpngw-gw-resolve` forces one pass. Independent of this, DNS-named endpoints are always re-resolved when their handshake goes stale (`UPSTREAM_HANDSHAKE_TIMEOUT`). |
+| `VPN_GATEWAYS_RESOLVE_INTERVAL` | `0` | Seconds between re-resolving DNS-named gateways **and** dial-out tunnel endpoints (`0` = off), as in ocserv-server. A moved address is re-routed / re-set in place; a name that fails to resolve keeps its last address. `vpngw-gw-resolve` forces one pass. Independent of this, DNS-named endpoints are always re-resolved when their handshake goes stale (`UPSTREAM_HANDSHAKE_TIMEOUT`). If the old address of a dial-out endpoint still answers with the same keys, WireGuard may roam back to it; the tunnel keeps working there and moves for good once that address stops answering. |
 | `VPN_PEER_GATEWAY` | _(unset)_ | Peer → gateway map `alice=nl,bob=direct`. The `gw=` option in the peers file wins; unmapped peers follow `VPN_GATEWAY`. |
 | `VPN_PEER_GATEWAY_FILE` | _(unset)_ | The map in a file (`peer gateway` or `peer=gateway` lines); merged, file wins; hot-reload with `wg-reload`. |
 | `VPN_PEER_GATEWAY_WATCH` | `0` | `1` = reload automatically when that file changes. |
