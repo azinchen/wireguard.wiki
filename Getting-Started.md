@@ -5,6 +5,11 @@
 - Docker with `--cap-add=NET_ADMIN` and `--sysctl net.ipv4.ip_forward=1` for the container.
 - A host kernel with WireGuard (Linux 5.6+, or the `wireguard` dkms module; load it once with `modprobe wireguard` if it is not auto-loaded). Without it, add `--device /dev/net/tun` and the image falls back to `wireguard-go` automatically.
 - UDP port `51820` reachable from your devices (port-forward it on your router / cloud firewall).
+- A host kernel with nftables, or with iptables and ipset — see the next section for a NAS.
+
+### On a NAS (Synology and similar)
+
+A NAS kernel needs a few modules loaded on the host and the tun device: see **[[NAS]]**.
 
 ## 2. Compose file
 
